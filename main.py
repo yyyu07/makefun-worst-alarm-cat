@@ -1,57 +1,60 @@
 #!/usr/bin/env python3
-"""World's Worst Alarm Clock: Wake the Cat.
+"""Check the prepared entry.png beside this script and mirror it to /output."""
 
-Outputs the bundled entry.png (a frantic alarm clock failing to wake a
-sleeping orange cat) to /output/entry.png and /output/image.png.
-"""
-import os
-import shutil
-import struct
-import sys
+import shutil, struct, sys
+from pathlib import Path
 
+EXPECTED_EDGE, MAX_BYTES = 1024, 1_048_576
+PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+OUTPUT_DIR, OUTPUT_NAMES = Path("/output"), ("entry.png", "image.png")
 
-MAX_BYTES = 1024 * 1024  # 1 MiB submission limit
-
-
-def validate_png(path):
-    """Check PNG signature, 1024x1024 IHDR dimensions, and <=1 MiB size."""
-    if not os.path.isfile(path):
-        raise ValueError(f"missing bundled image: {path}")
-    size = os.path.getsize(path)
+def inspect_artwork(path: Path) -> None:
+    """Raise ValueError unless path is a 1024x1024 PNG within budget."""
+    if not path.is_file():
+        raise ValueError(f"missing artwork file: {path}")
+    size = path.stat().st_size
     if size > MAX_BYTES:
-        raise ValueError(f"entry.png is {size} bytes, over the 1 MiB limit")
-    with open(path, "rb") as f:
-        header = f.read(24)
-    if len(header) < 24 or header[:8] != b"\x89PNG\r\n\x1a\n":
-        raise ValueError("not a PNG file: bad signature")
+        raise ValueError(f"artwork is {size} bytes; the limit is {MAX_BYTES}")
+    header = path.read_bytes()[:24]
+    if len(header) < 24 or header[:8] != PNG_MAGIC:
+        raise ValueError("artwork does not start with a PNG signature")
     if header[12:16] != b"IHDR":
-        raise ValueError("not a PNG file: missing IHDR chunk")
+        raise ValueError("first PNG chunk is not IHDR")
     width, height = struct.unpack(">II", header[16:24])
-    if (width, height) != (1024, 1024):
-        raise ValueError(f"expected 1024x1024, got {width}x{height}")
-    return width, height
+    if (width, height) != (EXPECTED_EDGE, EXPECTED_EDGE):
+        raise ValueError(f"expected 1024x1024, found {width}x{height}")
 
-
-def main():
-    here = os.path.dirname(os.path.abspath(__file__))
-    src = os.path.join(here, "entry.png")
-    validate_png(src)
-    written = []
-    for dest in ("/output/entry.png", "/output/image.png"):
+def publish(source: Path) -> list[Path]:
+    """Copy source to each output name; keep going if one copy fails."""
+    written: list[Path] = []
+    for name in OUTPUT_NAMES:
+        target = OUTPUT_DIR / name
         try:
-            os.makedirs(os.path.dirname(dest), exist_ok=True)
-            shutil.copyfile(src, dest)
-            if os.path.getsize(dest) != os.path.getsize(src):
-                raise OSError(f"copy size mismatch for {dest}")
-            written.append(dest)
-        except OSError:
-            continue
-    if not written:
-        print("failed to write any output", file=sys.stderr)
+            OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, target)
+        except OSError as exc:
+            print(f"warning: could not write {target}: {exc}", file=sys.stderr)
+        else:
+            written.append(target)
+    return written
+
+
+def main() -> int:
+    # Resolve beside this script so the caller's cwd does not matter.
+    source = Path(__file__).resolve().parent / "entry.png"
+    try:
+        inspect_artwork(source)
+    except (OSError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
         return 1
-    print("wrote " + ", ".join(written))
+    written = publish(source)
+    if not written:
+        print("error: no output copy succeeded", file=sys.stderr)
+        return 1
+    for target in written:
+        print(target)
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    raise SystemExit(main())
